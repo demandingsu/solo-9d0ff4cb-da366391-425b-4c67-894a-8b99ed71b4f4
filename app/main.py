@@ -4,6 +4,7 @@
 并可按任意分钟查询交接单：逐格给出是否待刷底涂、最早可刷面涂分钟、
 面涂合规或待返工，并附依据单号。
 """
+import sqlite3
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Query, Request
@@ -21,14 +22,17 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="布景墙分格涂装交接 API",
-    version="1.0.0",
+    version="1.1.0",
     description=(
         "布景墙分格涂装的班组交接工具。\n\n"
         "流程：POST /shift 开工设定 → POST /orders/base、/orders/top 填报施工单 → "
         "GET /handover?minute=N 按分钟查交接单。\n\n"
         "规则：每格只认最近一次底涂及其后最后一次面涂；重刷底涂重新等候；"
         "未刷底涂或未等够即刷面涂列为待返工；同号同内容重发只记一次，"
-        "同号改内容或不同单占用同格同分钟整单退回。"
+        "同号改内容或不同单占用同格同分钟整单退回。\n\n"
+        "并发：多进程共用同一 SQLite 库时，写事务经 BEGIN IMMEDIATE 串行化，"
+        "同格同分钟同类单仅一张受理（另一张 409）；只有事务提交成功才返回受理，"
+        "入库失败返回错误且不留半单，恢复后可原样重交未入库的单。"
     ),
     lifespan=lifespan,
 )
@@ -39,11 +43,21 @@ async def domain_error_handler(_: Request, exc: service.DomainError) -> JSONResp
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
+@app.exception_handler(sqlite3.Error)
+async def sqlite_error_handler(_: Request, exc: sqlite3.Error) -> JSONResponse:
+    # 事务提交/入库失败：绝不能回报受理成功。
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "施工单入库失败，本次未受理，请恢复后原样重交：{!r}".format(exc)},
+    )
+
+
 def get_conn():
+    # 连接为 autocommit 模式，事务由 service 层显式 BEGIN IMMEDIATE/COMMIT 管理，
+    # 这里只负责连接生命周期，不在请求收尾时隐式 commit。
     conn = connect()
     try:
         yield conn
-        conn.commit()
     finally:
         conn.close()
 

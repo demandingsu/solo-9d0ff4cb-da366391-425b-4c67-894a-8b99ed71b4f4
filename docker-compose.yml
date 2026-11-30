@@ -7,8 +7,16 @@ services:
       - "8000:8000"
     environment:
       DATABASE_PATH: /app/data/handover.db
+      # 多进程/并发写冲突时的锁等待毫秒数（默认 10000，见 app/db.py）
+      SQLITE_BUSY_TIMEOUT_MS: "10000"
     volumes:
       - handover-data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs', timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     restart: unless-stopped
 
 volumes:
