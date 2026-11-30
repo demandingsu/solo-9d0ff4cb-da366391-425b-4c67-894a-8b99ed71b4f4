@@ -1,0 +1,15 @@
+services:
+  handover-api:
+    build: .
+    image: handover-api:latest
+    container_name: handover-api
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_PATH: /app/data/handover.db
+    volumes:
+      - handover-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  handover-data:
